@@ -1,19 +1,20 @@
 import type { SpotifyContentType, SpotifyUrl, TrackInfo, TrackInfoProvider } from '../types.ts';
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 
-interface WorkerTrackResponse {
+interface ApiTrackResponse {
   title: string;
-  artist: string;
+  artist: string | null;
   thumbnailUrl: string | null;
 }
 
-const TIMEOUT_MS = 5000;
+const TIMEOUT_MS = 8000;
 
 export class WebApiProvider implements TrackInfoProvider {
   readonly name = 'web-api';
-  private readonly workerUrl: string;
+  private readonly apiBase: string;
 
-  constructor(workerUrl: string) {
-    this.workerUrl = workerUrl;
+  constructor(apiBase = API_BASE) {
+    this.apiBase = (apiBase || '/api').replace(/\/+$/, '');
   }
 
   private getEndpoint(contentType: SpotifyContentType): string {
@@ -30,25 +31,27 @@ export class WebApiProvider implements TrackInfoProvider {
   }
 
   async fetchTrackInfo(url: SpotifyUrl): Promise<TrackInfo> {
-    if (!this.workerUrl) {
-      throw new Error('Worker URL is not configured');
-    }
+    if (!/^[a-zA-Z0-9]{22}$/.test(url.spotifyId)) throw new Error('Spotify IDが不正です');
 
     const endpoint = this.getEndpoint(url.contentType);
-    const requestUrl = `${this.workerUrl}/${endpoint}?id=${url.spotifyId}`;
+    const requestUrl = `${this.apiBase}/${endpoint}?id=${url.spotifyId}`;
 
     const response = await fetch(requestUrl, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
 
     if (!response.ok) {
-      throw new Error(`Worker API returned ${response.status}`);
+      throw new Error(`Pages API returned ${response.status}`);
     }
 
-    const data = (await response.json()) as WorkerTrackResponse;
+    const data = (await response.json()) as ApiTrackResponse;
 
-    if (typeof data.title !== 'string') {
-      throw new Error('Worker response missing title field');
+    if (
+      typeof data.title !== 'string' ||
+      !data.title.trim() ||
+      (data.artist != null && typeof data.artist !== 'string')
+    ) {
+      throw new Error('Pages response missing title field');
     }
 
     return {

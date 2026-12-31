@@ -97,3 +97,10 @@ describe('formatShareText', () => {
     });
   });
 });
+
+it('取得値の置換特殊文字とプレースホルダーをそのまま保持する', () => {
+  const info = { ...fullInfo, title: '$& {url}', artist: 'A $& {title}' };
+  expect(formatShareText(info, '{artist} / {title} {url}')).toBe(
+    'A $& {title} / $& {url} ' + fullInfo.spotifyUrl,
+  );
+});

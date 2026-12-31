@@ -6,10 +6,15 @@ import eslintConfigPrettier from 'eslint-config-prettier';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'worker/**'] },
+  { ignores: ['dist/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ['functions/**/*.ts'],
+    languageOptions: { globals: { ...globals.worker, ...globals.es2023 } },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}'],
     languageOptions: {
       globals: {
         ...globals.browser,

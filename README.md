@@ -24,7 +24,8 @@ npm install
 ### 開発サーバー
 
 ```bash
-npm run dev
+npm run dev         # Vite 単体（UI開発）
+npm run dev:pages   # ビルドして同一オリジンのAPI込みで起動
 ```
 
 ### テスト
@@ -38,7 +39,7 @@ npm run test:watch    # ウォッチモード
 
 ```bash
 npm run build
-npm run preview       # ビルド結果のプレビュー
+npx vite preview       # ビルド結果のプレビュー
 ```
 
 ### コード品質
@@ -55,84 +56,36 @@ npm run format        # Prettier
 - Tailwind CSS v4
 - Vitest
 - vite-plugin-pwa
-- Cloudflare Pages（フロントエンド ホスティング）
-- Cloudflare Workers（Spotify Web API プロキシ）
+- Cloudflare Pages + Pages Functions
 
 ## デプロイ
 
-Cloudflare Pages（フロント）+ Cloudflare Workers（APIプロキシ）の2層構成。mainブランチへのpushで両方が自動デプロイされる。
+main への push で GitHub Actions が画面と API をまとめて配信する。GitHub Secrets に Pages デプロイ用の `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を設定する。
 
-### 必要なGitHub設定
+### Spotify Web API の設定
 
-| 種類 | 名前 | 用途 |
-|------|------|------|
-| Secret | `CLOUDFLARE_API_TOKEN` | Cloudflare APIトークン（Pages + Workers 編集権限） |
-| Secret | `CLOUDFLARE_ACCOUNT_ID` | CloudflareアカウントID |
-| Variable | `WORKER_URL` | Worker URL（例: `https://tunecard-api.xxx.workers.dev`） |
+Cloudflare の Workers & Pages で tunecard の Settings → Variables and Secrets を開き、Production と信頼できる Preview に `SPOTIFY_CLIENT_ID` と `SPOTIFY_CLIENT_SECRET` を Secret として登録する。ローカルでは同じ名前をルートの `.dev.vars` に設定して `npm run dev:pages` を実行する。設定がない場合は公式 oEmbed が曲名を返し、共有文のアーティスト名は省略される。
 
-> `WORKER_URL` 未設定でもフロントは動作する（oEmbedフォールバック、ただしアーティスト名は取得不可）。
-
-### Worker 初回セットアップ
-
-```bash
-cd worker
-npm ci
-
-# 1. Worker をデプロイ
-npx wrangler deploy
-
-# 2. Spotify API のシークレットを設定
-npx wrangler secret put SPOTIFY_CLIENT_ID
-npx wrangler secret put SPOTIFY_CLIENT_SECRET
-
-# 3. GitHub Repository Variables に Worker URL を設定
-#    Settings → Secrets and variables → Actions → Variables
-#    Name: WORKER_URL
-#    Value: https://tunecard-api.<your-subdomain>.workers.dev
-```
+`VITE_API_BASE_URL` の既定値は `/api`。末尾のスラッシュは取り除く。公開 HTML を取得する `ENABLE_EMBED_FALLBACK` は規約上の許諾確認まで未設定のまま運用する。詳細は [ADR-0008](docs/adr/0008-pages-functions-and-fallback-resilience.md) を参照。
 
 ### 手動デプロイ
 
 ```bash
-# フロントエンド
-VITE_WORKER_URL=https://tunecard-api.xxx.workers.dev npm run build
+npm run build
 npx wrangler pages deploy dist --project-name=tunecard
-
-# Worker
-cd worker && npx wrangler deploy
 ```
 
-### CI/CD パイプライン
+### CI と動作確認
 
-| ワークフロー | トリガー | 内容 |
-|------------|---------|------|
-| `ci.yml` | push / PR to main | フロント: lint → typecheck → test → build / Worker: typecheck |
-| `deploy.yml` | push to main | フロント: build → Pages デプロイ / Worker: wrangler deploy（並列） |
-| `contract-test.yml` | 毎週月曜 9:00 UTC | Spotify API 仕様変更検知（失敗時 Issue 自動作成） |
-
-### Cloudflare FAQ
-
-**Q: Pages と Workers の違いは？**
-
-Pages はフロントエンド（HTML/CSS/JS の配信）、Workers はバックエンド（API サーバー）。Pages が画面を表示し、Workers が Spotify API への問い合わせを処理する。
-
-**Q: 無料で使い続けられる？**
-
-Free プランに期間制限はない。上限は Pages が帯域無制限・500ビルド/月、Workers が10万リクエスト/日。個人利用なら実質無料。上限を超えても自動課金されず、リクエストがエラーになるだけ。Workers 有料プラン（$5/月）で月1,000万リクエストまで拡張可能。
-
-**Q: Push したら自動で公開される？**
-
-main ブランチへの push（またはPRマージ）で GitHub Actions が起動し、約1分で Pages と Workers が同時に更新される。
-
-**Q: サービスを停止・廃止したいときは？**
-
-Cloudflare ダッシュボード → Workers & Pages から `tunecard`（Pages）と `tunecard-api`（Workers）を Delete する。ソースコードや Spotify credentials には影響しない。再開したければ再デプロイするだけ。
+- CI は lint、フロントと Functions の型検査、単体テスト、ビルドを実行する。
+- Pages の `/api/track?id=6E4vhLRYh1pBK9woMCPHTj` で HTTP 200、非空の artist、`X-TuneCard-Source: web-api` を確認する。スマホで画像付き共有を試す。
+- Contract Tests は毎週月曜 9:00 UTC と手動起動で本番3経路と Spotify oEmbed を確認し、失敗時に Issue を作る。ローカルでは `npm run test:contract` で実行する。Preview を調べるときは `TUNECARD_API_BASE_URL` にそのオリジンを指定する。
 
 ## アーキテクチャ
 
 詳細は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) を参照。
 
-- **Provider抽象化パターン**: Spotify APIの仕様変更に対するフォールバックチェーン
+- **Provider抽象化パターン**: WebApiProvider 経由の取得と Functions 内での縮退
 - **Contract Tests**: 週次CIでSpotify APIの変更を早期検知
 - **設計判断記録**: [docs/adr/](docs/adr/) にADR（Architecture Decision Records）として記録
 

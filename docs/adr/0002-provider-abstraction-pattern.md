@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted（[ADR-0008](0008-pages-functions-and-fallback-resilience.md) により部分置換済み）
+
+Provider の選択と縮退経路は ADR-0008 の記述を優先する。
 
 ## Context
 

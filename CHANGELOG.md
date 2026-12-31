@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- #29 独立 API のドメイン変更でアーティスト名と画像共有が失われる問題を、同一オリジンの Pages Functions へ移行して修正。
+
+### Added
+
+- Web API の再認証と429停止、公式 oEmbed 縮退、既定無効の Embed / OGP、完全な取得結果のエッジキャッシュ。
+- 画像形式・容量の検証、同一オリジン防御、IP 制限、本番3経路の週次 Contract Tests。
+
+### Changed
+
+- CI の型検査と Pages デプロイを統合し、監視用の収集設定と Issue 起票権限を修正。PWA のナビゲーションから API を除外。
+
+### Removed
+
+- 独立 Worker のコードと VITE_WORKER_URL のビルド時注入。
+
 ## [1.1.0] - 2026-06-26
 
 ### Added

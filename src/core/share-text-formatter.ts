@@ -8,12 +8,10 @@ export function formatShareText(info: TrackInfo, template: string, comment?: str
     text = text.replace(/\s*[/-]\s*\{artist\}/g, '');
     text = text.replace(/\{artist\}\s*[/-]\s*/g, '');
     text = text.replace(/\{artist\}/g, '');
-  } else {
-    text = text.replace(/\{artist\}/g, info.artist);
   }
 
-  text = text.replace(/\{title\}/g, info.title);
-  text = text.replace(/\{url\}/g, info.spotifyUrl);
+  const values = { artist: info.artist ?? '', title: info.title, url: info.spotifyUrl };
+  text = text.replace(/\{(artist|title|url)\}/g, (_, key: keyof typeof values) => values[key]);
 
   if (comment && comment.trim()) {
     text = `${comment}\n${text}`;

@@ -47,6 +47,37 @@ function disableWebShareApi() {
 }
 
 describe('ActionButtons', () => {
+  it.each(['image/jpeg', 'text/html', 'image/png'])('画像共有時の形式確認 %s', async (type) => {
+    enableWebShareApi();
+    Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+    try {
+      const url = 'https://i.scdn.co/image/a';
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            new Response(new Uint8Array([255, 216, 255, 224]), {
+              headers: { 'Content-Type': type },
+            }),
+          ),
+      );
+      render(<ActionButtons shareText={shareText} thumbnailUrl={url} />);
+      await userEvent.click(screen.getByText(/画像付きで共有/));
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/image?url=' + encodeURIComponent(url),
+        expect.objectContaining({ signal: expect.anything() }),
+      );
+      expect(navigator.share).toHaveBeenCalledWith(
+        type === 'image/jpeg'
+          ? { text: shareText, files: [expect.any(File)] }
+          : { text: shareText },
+      );
+    } finally {
+      Reflect.deleteProperty(navigator, 'canShare');
+      vi.unstubAllGlobals();
+    }
+  });
   it('X・Bluesky・コピーの3ボタンが常時表示される', () => {
     disableWebShareApi();
     render(<ActionButtons shareText={shareText} />);

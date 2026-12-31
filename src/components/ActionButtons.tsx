@@ -1,3 +1,5 @@
+import { API_BASE } from '../core/providers/web-api-provider.ts';
+import { IMAGE_LIMIT, imageExtension } from '../core/image-format.ts';
 import { useState, useCallback } from 'react';
 import { Copy, Check, Share2, ExternalLink } from 'lucide-react';
 import { copyToClipboard } from '../utils/clipboard.ts';
@@ -8,16 +10,18 @@ interface ActionButtonsProps {
   thumbnailUrl?: string;
 }
 
-const WORKER_URL = import.meta.env.VITE_WORKER_URL as string | undefined;
-
 async function fetchImageFile(thumbnailUrl: string): Promise<File | null> {
-  if (!WORKER_URL) return null;
   try {
-    const proxyUrl = `${WORKER_URL}/image?url=${encodeURIComponent(thumbnailUrl)}`;
-    const res = await fetch(proxyUrl);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return new File([blob], 'cover.jpg', { type: blob.type || 'image/jpeg' });
+    const res = await fetch(API_BASE + '/image?url=' + encodeURIComponent(thumbnailUrl), {
+      signal: AbortSignal.timeout(8000),
+      redirect: 'error',
+    });
+    if (res.status !== 200 || Number(res.headers.get('Content-Length')) > IMAGE_LIMIT) return null;
+    const type = res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() || '';
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (!bytes.length || bytes.length > IMAGE_LIMIT) return null;
+    const ext = imageExtension(type, bytes);
+    return ext ? new File([bytes], 'cover.' + ext, { type }) : null;
   } catch {
     return null;
   }

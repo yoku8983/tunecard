@@ -3,7 +3,6 @@ import type { TrackInfo } from '../core/types.ts';
 import { DEFAULT_TEMPLATE } from '../core/types.ts';
 import { parseSpotifyUrl } from '../core/spotify-url-parser.ts';
 import { formatShareText } from '../core/share-text-formatter.ts';
-import { FallbackTrackInfoProvider } from '../core/providers/fallback-provider.ts';
 import { OEmbedProvider } from '../core/providers/oembed-provider.ts';
 import { WebApiProvider } from '../core/providers/web-api-provider.ts';
 
@@ -24,14 +23,9 @@ export function useTrackInfo(template: string = DEFAULT_TEMPLATE): UseTrackInfoR
   const [error, setError] = useState<string | null>(null);
   const [comment, setComment] = useState('');
 
-  const providerRef = useRef(
-    new FallbackTrackInfoProvider([
-      ...(import.meta.env.VITE_WORKER_URL
-        ? [new WebApiProvider(import.meta.env.VITE_WORKER_URL)]
-        : []),
-      new OEmbedProvider(),
-    ]),
-  );
+  const api = useRef(new WebApiProvider());
+  const oembed = useRef(new OEmbedProvider());
+  const generation = useRef(0);
 
   const shareText = useMemo(() => {
     if (!trackInfo) return '';
@@ -39,38 +33,44 @@ export function useTrackInfo(template: string = DEFAULT_TEMPLATE): UseTrackInfoR
   }, [trackInfo, comment, template]);
 
   const reset = useCallback(() => {
+    generation.current++;
     setTrackInfo(null);
     setIsLoading(false);
     setError(null);
     setComment('');
   }, []);
 
-  const fetchTrack = useCallback(
-    (url: string) => {
-      const parsed = parseSpotifyUrl(url);
-      if (!parsed) {
-        setError('有効なSpotify URLを入力してください');
-        setTrackInfo(null);
-        return;
-      }
-
-      setIsLoading(true);
-      setError(null);
+  const fetchTrack = useCallback((url: string) => {
+    const version = ++generation.current;
+    const parsed = parseSpotifyUrl(url);
+    if (!parsed) {
+      setIsLoading(false);
+      setError('有効なSpotify URLを入力してください');
       setTrackInfo(null);
+      return;
+    }
 
-      providerRef.current
-        .fetchTrackInfo(parsed)
-        .then((info) => {
-          setTrackInfo(info);
-          setIsLoading(false);
-        })
-        .catch((err: Error) => {
-          setError(err.message || '楽曲情報を取得できませんでした');
-          setIsLoading(false);
-        });
-    },
-    [],
-  );
+    setIsLoading(true);
+    setError(null);
+    setTrackInfo(null);
+
+    const provider =
+      parsed.contentType === 'artist' || parsed.contentType === 'unknown'
+        ? oembed.current
+        : api.current;
+    provider
+      .fetchTrackInfo(parsed)
+      .then((info) => {
+        if (version !== generation.current) return;
+        setTrackInfo(info);
+        setIsLoading(false);
+      })
+      .catch(() => {
+        if (version !== generation.current) return;
+        setError('楽曲情報を取得できませんでした。URLを確認してください。');
+        setIsLoading(false);
+      });
+  }, []);
 
   return {
     trackInfo,
