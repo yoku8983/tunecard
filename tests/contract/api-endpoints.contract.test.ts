@@ -3,8 +3,8 @@ import { it, expect } from 'vitest';
 const base = process.env.TUNECARD_API_BASE_URL || 'https://tunecard.pages.dev';
 it.each([
   ['track', '7qiZfU4dY1lWllzX7mPBI3', 'Shape of You', 'Ed Sheeran'],
-  ['album', '2noRn2Aes5aoNVsU6iWThc', 'Random Access Memories', 'Daft Punk'],
-  ['playlist', '37i9dQZF1DXcBWIGoYBM5M', "Today's Top Hits", 'Spotify'],
+  ['album', '2noRn2Aes5aoNVsU6iWThc', 'Discovery', 'Daft Punk'],
+  ['playlist', '37i9dQZF1DXcBWIGoYBM5M', "Today’s Top Hits", 'Spotify'],
 ])(
   '本番API /api/%s',
   async (kind, id, title, artist) => {
