@@ -2,7 +2,9 @@
 
 ## ステータス
 
-Accepted
+Accepted（[ADR-0008](0008-pages-functions-and-fallback-resilience.md) により部分置換済み）
+
+Worker の入力検証と CORS 運用は ADR-0008 の記述を優先する。
 
 ## コンテキスト
 
@@ -41,3 +43,7 @@ Accepted
 - WAF のレート制限ルールは独自ドメイン（Cloudflare ゾーン）が前提のため、`workers.dev` の本 Worker では使わない。
 - Pages の本番 URL・カスタムドメインを変えたら `ALLOWED_ORIGINS` を更新すること（漏れると Worker 呼び出しが
   CORS で失敗し、oEmbed フォールバック＝artist=null になり、画像付き共有も失敗する）。
+
+## 更新履歴
+
+配信・防御・縮退の現行仕様は [ADR-0008](0008-pages-functions-and-fallback-resilience.md) を参照。

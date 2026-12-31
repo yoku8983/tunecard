@@ -11,12 +11,9 @@ User pastes Spotify URL
 parseSpotifyUrl(input)  ──→  null (invalid) ──→ Error UI
   │
   ▼ SpotifyUrl
-FallbackTrackInfoProvider.fetchTrackInfo(spotifyUrl)
-  │
-  ├─ WebApiProvider (Cloudflare Worker経由, Spotify Web API)
-  │   └─ 失敗時 ──→ 次のProviderへ
-  └─ OEmbedProvider (browser fetch, 認証不要)
-      └─ 失敗時 ──→ 全Provider失敗エラー
+track / album / playlist → WebApiProvider → 同一オリジン /api/{type}?id=...
+  │                          └─ Pages Functions → キャッシュ → Web API → 必要時に副系
+  └─ artist / 短縮URL → OEmbedProvider（ブラウザ）
   │
   ▼ TrackInfo
 formatShareText(trackInfo, template, comment?)
@@ -25,7 +22,7 @@ formatShareText(trackInfo, template, comment?)
 UI表示: プレビュー → シェア
   │
   ├─ 「🖼 画像付きで共有」(canShareFiles対応環境のみ)
-  │     Worker /image → Blob → File → navigator.share({ files, text })
+  │     /api/image → Blob → File → navigator.share({ files, text })
   ├─ 「𝕏 で投稿」→ X Web Intent (テキストのみ)
   ├─ 「🦋 Bluesky」→ Bluesky Intent (テキストのみ)
   └─ 「📋 投稿文をコピー」→ clipboard
@@ -46,7 +43,7 @@ interface SpotifyUrl {
 // --- 楽曲情報 ---
 interface TrackInfo {
   readonly title: string;
-  readonly artist: string | null; // oEmbedではnull（HTMLページ<title>からのみ取得可能）
+  readonly artist: string | null; // 公式 oEmbed や所有者名欠損時は null
   readonly spotifyUrl: string;
   readonly thumbnailUrl?: string;
 }
@@ -92,13 +89,10 @@ interface OEmbedResponse {
 ## 4. エラーハンドリング戦略
 
 - **URLバリデーション**: `parseSpotifyUrl` がnullを返した時点で即座にエラーUI表示
-- **Provider タイムアウト**: `AbortSignal.timeout(5000)` で各Provider 5秒
-- **フォールバック**: Provider失敗時は `console.warn` でログ出力し、次のProviderへ
-- **全Provider失敗**: ユーザー向けメッセージ「楽曲情報を取得できませんでした。URLを確認してください。」
-- **ネットワークエラー**: fetchの `TypeError` をキャッチ
-- **Worker の入力検証**（ADR-0007）: `id` は `^[A-Za-z0-9]{22}$` 以外を 400、`/image?url=` は https・許可ホスト完全一致のみ（リダイレクト非追従）。検証関数は `worker/src/validation.ts`
-- **Worker の CORS**（ADR-0007）: `ALLOWED_ORIGINS` に一致したオリジンにのみ `Access-Control-Allow-Origin` を返す（`Vary: Origin`）
-- **Worker のレート制限**（ADR-0007）: アクセス元 IP ごとに 30回/60秒。超過時 429（フロントは通常の Provider 失敗として oEmbed にフォールバック）
+- WebApiProvider と画像取得は8秒。古い要求の結果は破棄する。取得失敗時は固定の日本語メッセージを表示する。
+- Functions は経路・メソッド、Origin / Sec-Fetch-Site、IP 制限、入力検証、キャッシュ、上流取得の順に処理する。
+- `functions/_lib/` の handler が共通処理、validation と rate-limit が入力とアクセス制御、spotify-api が認証と再試行、cache が完全な結果の保存を担当する。
+- 401 は一度再認証、403・429 は公式 oEmbed 限定、400・404 は終了。詳細は [ADR-0008](adr/0008-pages-functions-and-fallback-resilience.md) を参照。
 
 ## 5. テンプレート仕様
 
@@ -117,7 +111,7 @@ Spotify oEmbed API (`https://open.spotify.com/oembed?url={url}`) のレスポン
 - Track: `"Shape of You - song and lyrics by Ed Sheeran | Spotify"`
 - Album: `"Discovery - Album by Daft Punk | Spotify"`
 
-v1.1 より `WebApiProvider` を導入し、Cloudflare Worker 経由で Spotify Web API (Client Credentials Flow) を呼び出すことでアーティスト名を取得。Worker 未設定時は oEmbed にフォールバックし、`artist` は `null` となる。
+Pages Functions は Spotify Web API を優先し、縮退時は公式 oEmbed を呼ぶ。許可された場合のみ embed-parser と ogp-parser を先に試す。oEmbed モジュールがこの順序を管理する。API は `{ title: string, artist: string | null, thumbnailUrl: string | null }` を返し、フロントが元の URL を補う。
 
 ## 7. デザインシステム — Spotify Midnight
 
@@ -149,50 +143,10 @@ v1.1 より `WebApiProvider` を導入し、Cloudflare Worker 経由で Spotify 
 
 ## 8. インフラ構成
 
-### デプロイ構成
+main への push で deploy.yml が dist と functions を Cloudflare Pages に一括配信する。public/_routes.json は /api/* に限定し、Service Worker も同経路をナビゲーション対象から除外する。ci.yml は lint、フロントと Functions の型検査、単体テスト、ビルドを実行する。contract-test.yml は毎週と手動で本番3種と oEmbed を検査し、失敗を Issue に記録する。
 
-```
-┌─────────────────────────────────────────────────────┐
-│                   GitHub Actions                     │
-│  main push → deploy-frontend ──→ Cloudflare Pages    │
-│            → deploy-worker   ──→ Cloudflare Workers   │
-└─────────────────────────────────────────────────────┘
+### 環境変数
 
-┌──────────────┐       HTTPS        ┌────────────────────┐
-│   ブラウザ    │ ────────────────→  │  Cloudflare Pages   │
-│  (PWA/SPA)   │                    │  tunecard.pages.dev │
-└──────┬───────┘                    └────────────────────┘
-       │
-       │  fetch /track?id=xxx
-       │  fetch /image?url=xxx (画像プロキシ)
-       ▼
-┌────────────────────┐  Client Credentials  ┌──────────────────┐
-│ Cloudflare Workers  │ ──────────────────→  │    Spotify API    │
-│ tunecard-api.       │                      │  api.spotify.com  │
-│   workers.dev       │ ←──────────────────  │                  │
-│                    │                      └──────────────────┘
-│                    │   画像プロキシ         ┌──────────────────┐
-│                    │ ──────────────────→  │  Spotify CDN      │
-│                    │ ←──────────────────  │  i.scdn.co        │
-└────────────────────┘   JPEG/PNG           └──────────────────┘
-```
-
-### CI/CD パイプライン
-
-| ワークフロー | トリガー | 内容 |
-|------------|---------|------|
-| `ci.yml` | push / PR to main | フロント: lint → typecheck → test → build / Worker: typecheck |
-| `deploy.yml` | push to main | フロント: build → Pages デプロイ / Worker: wrangler deploy（並列） |
-| `contract-test.yml` | 毎週月曜 9:00 UTC | Spotify API 仕様変更検知 |
-
-### 環境変数・シークレット
-
-| 変数 | 管理場所 | 用途 |
-|------|---------|------|
-| `VITE_WORKER_URL` | GitHub Variables (`WORKER_URL`) → ビルド時注入 | フロントからWorkerへの接続先 |
-| `ALLOWED_ORIGINS` | `worker/wrangler.toml` の `[vars]` | Worker が CORS で許可するフロントのオリジン（カンマ区切り、`https://*.` ワイルドカード可） |
-| `RATE_LIMITER` | `worker/wrangler.toml` の `[[ratelimits]]` | Worker のIP単位レート制限（30回/60秒） |
-| `SPOTIFY_CLIENT_ID` | Wrangler Secrets | Spotify Web API 認証 |
-| `SPOTIFY_CLIENT_SECRET` | Wrangler Secrets | Spotify Web API 認証 |
-| `CLOUDFLARE_API_TOKEN` | GitHub Secrets | CI/CD デプロイ用 |
-| `CLOUDFLARE_ACCOUNT_ID` | GitHub Secrets | CI/CD デプロイ用 |
+- Pages Secrets に SPOTIFY_CLIENT_ID と SPOTIFY_CLIENT_SECRET を登録する。ENABLE_EMBED_FALLBACK は既定 OFF。
+- フロントの VITE_API_BASE_URL は既定 /api。Contract Test の TUNECARD_API_BASE_URL は既定 https://tunecard.pages.dev。
+- GitHub Secrets の CLOUDFLARE_API_TOKEN と CLOUDFLARE_ACCOUNT_ID を Pages デプロイに使用する。

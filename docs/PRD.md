@@ -117,31 +117,7 @@ Spotifyの標準シェア機能ではXへの投稿にリンクしか含まれず
 
 ### 4.1 全体構成
 
-```
-┌──────────────────────────────────────────────────────┐
-│  Browser (PWA)                                       │
-│                                                      │
-│  ┌─────────────┐   ┌─────────────┐   ┌───────────┐  │
-│  │ URL Input   │──▶│ TrackInfo   │──▶│ Text      │  │
-│  │ (Paste)     │   │ Fetcher     │   │ Formatter │  │
-│  └─────────────┘   └──────┬──────┘   └─────┬─────┘  │
-│                           │                 │        │
-│                    ┌──────▼──────┐   ┌──────▼─────┐  │
-│                    │ Copy to     │   │ Open X     │  │
-│                    │ Clipboard   │   │ (intent)   │  │
-│                    └─────────────┘   └────────────┘  │
-└───────────────────────────┬──────────────────────────┘
-                            │ fetch
-                ┌───────────▼───────────┐
-                │  Spotify oEmbed API   │
-                │  (CORS対応・認証不要) │
-                └───────────────────────┘
-                            │ フォールバック
-                ┌───────────▼───────────┐
-                │  Serverless Proxy     │
-                │  (Cloudflare Worker)  │
-                └───────────────────────┘
-```
+ブラウザ → 同一オリジンの Pages Functions（/api/*）→ Spotify Web API、公式 oEmbed、画像 CDN。取得元とエラー制御は ADR-0008 を参照。
 
 ### 4.2 技術スタック
 
@@ -152,8 +128,8 @@ Spotifyの標準シェア機能ではXへの投稿にリンクしか含まれず
 | テスト | Vitest | Viteと統合、高速実行 |
 | PWA | vite-plugin-pwa | Service Worker自動生成 |
 | スタイリング | Tailwind CSS | ユーティリティファースト、モバイル対応 |
-| ホスティング | Cloudflare Pages | 無料、高速CDN、Workers統合 |
-| APIプロキシ | Cloudflare Workers | oEmbed CORS問題時のフォールバック |
+| ホスティング | Cloudflare Pages | 無料、高速CDN、Functions統合 |
+| APIプロキシ | Pages Functions | Spotify Web API と画像共有 |
 | CI | GitHub Actions | 自動テスト・デプロイ |
 | リンター | ESLint + Prettier | コード品質統一 |
 
@@ -180,43 +156,9 @@ interface TrackInfoProvider {
 }
 ```
 
-**フォールバックチェーン（優先順位）:**
-
-1. **OEmbedProvider**（MVP、認証不要、ブラウザ直接fetch）
-   - エンドポイント: `https://open.spotify.com/oembed?url={spotify_url}`
-   - レスポンスの `title` フィールドから曲名・アーティスト名をパース
-   - CORS対応済み（2021年以降）
-
-2. **ProxiedOEmbedProvider**（CORSフォールバック）
-   - Cloudflare Worker経由で同じoEmbed APIを叩く
-   - ブラウザ直接fetchでCORSエラーが発生した場合に自動切り替え
-
-3. **HTMLMetaProvider**（Cloudflare Worker経由）
-   - SpotifyのWebページからOGPメタタグ（`og:title`, `og:description`）をスクレイピング
-   - oEmbed API自体が廃止・変更された場合のバックアップ
-
 #### 4.3.2 フォールバック実装
 
-```typescript
-class FallbackTrackInfoProvider implements TrackInfoProvider {
-  name = "fallback";
-  constructor(private providers: TrackInfoProvider[]) {}
-
-  async fetchTrackInfo(url: SpotifyUrl): Promise<TrackInfo> {
-    let lastError: Error | undefined;
-    for (const provider of this.providers) {
-      try {
-        const result = await provider.fetchTrackInfo(url);
-        return result;
-      } catch (error) {
-        console.warn(`[${provider.name}] failed:`, error);
-        lastError = error as Error;
-      }
-    }
-    throw lastError ?? new Error("All providers failed");
-  }
-}
-```
+WebApiProvider は曲・アルバム・プレイリストを Pages Functions へ送る。公式 oEmbed への縮退時は artist が null になる。Embed / OGP は許諾確認を条件とする任意機能で、既定 OFF。ブラウザの OEmbedProvider は artist URL と短縮 URL に使用する。
 
 #### 4.3.3 SpotifyURLParser の分離
 
@@ -254,37 +196,7 @@ function parseOEmbedTitle(rawTitle: string): { title: string; artist: string | n
 
 #### 4.3.5 Contract Tests（CI週次実行）
 
-実際のSpotify APIに対して週次でリクエストを送り、レスポンス構造を検証。
-
-```typescript
-// contract-tests/spotify-oembed.test.ts
-describe("Spotify oEmbed API contract", () => {
-  it("returns expected fields for a track URL", async () => {
-    const res = await fetch(
-      "https://open.spotify.com/oembed?url=https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh"
-    );
-    expect(res.status).toBe(200);
-    const json = await res.json();
-    expect(json).toHaveProperty("title");
-    expect(typeof json.title).toBe("string");
-    expect(json.title.length).toBeGreaterThan(0);
-  });
-
-  it("title can be parsed into track name and artist", async () => {
-    const res = await fetch(
-      "https://open.spotify.com/oembed?url=https://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh"
-    );
-    const json = await res.json();
-    const parsed = parseOEmbedTitle(json.title);
-    expect(parsed.title.length).toBeGreaterThan(0);
-    // artistがパースできなくてもテスト失敗にはしない（graceful degradation）
-    // ただしwarningログを出す
-    if (parsed.artist === null) {
-      console.warn("WARNING: artist could not be parsed from title:", json.title);
-    }
-  });
-});
-```
+本番の track・album・playlist で取得元が web-api であること、既知のタイトルとアーティスト名（playlist は所有者名）との一致、/api/image 経由の画像取得を週次で検査する。Spotify 公式 oEmbed の応答構造とタイトル解析も確認する。
 
 CI失敗時にGitHub Issueを自動作成 → 仕様変更を即座に検知。
 
@@ -303,7 +215,7 @@ CI失敗時にGitHub Issueを自動作成 → 仕様変更を即座に検知。
     │ 入力検知 → SpotifyURLParser でバリデーション
     ▼
 [ローディング表示]
-    │ FallbackTrackInfoProvider → oEmbed API fetch
+    │ WebApiProvider → Pages Functions
     ▼
 [結果表示]
     ┌──────────────────────────────────┐
@@ -360,7 +272,7 @@ tunecard/
 │   │   └── providers/
 │   │       ├── track-info-provider.ts # Provider interface
 │   │       ├── oembed-provider.ts     # oEmbed API実装
-│   │       ├── proxied-oembed-provider.ts  # Worker経由
+│   │       ├── web-api-provider.ts     # Pages Functions 経由
 │   │       └── fallback-provider.ts   # フォールバックチェーン
 │   ├── hooks/
 │   │   └── useTrackInfo.ts            # React Hook
@@ -374,12 +286,15 @@ tunecard/
 │   │   └── providers/
 │   │       ├── oembed-provider.test.ts
 │   │       └── fallback-provider.test.ts
+│   ├── functions/                     # API単体テスト
 │   └── contract/
+│       ├── api-endpoints.contract.test.ts
 │       └── spotify-oembed.contract.test.ts  # 週次CI
-├── worker/                            # Cloudflare Worker（APIプロキシ）
-│   ├── src/
-│   │   └── index.ts
-│   └── wrangler.toml
+├── functions/
+│   ├── api/                           # Pages Functions
+│   └── _lib/                          # 検証・制限・取得・キャッシュ
+├── wrangler.toml
+
 ├── public/
 │   ├── manifest.json                  # PWA manifest
 │   └── icons/                         # PWA icons
@@ -440,7 +355,7 @@ tunecard/
 - Cloudflare Pages デプロイ設定
 - カスタムドメイン設定（任意）
 - GitHub Actions デプロイパイプライン
-- Cloudflare Worker（APIプロキシ）のデプロイ（必要な場合のみ）
+- Pages Functions を同時デプロイ
 
 
 ## 7. テスト戦略
@@ -459,10 +374,9 @@ tunecard/
 
 | テスト | 目的 |
 |-------|------|
-| oEmbed APIレスポンス構造検証 | title, thumbnail_url等のフィールド存在・型を確認 |
-| oEmbed title形式検証 | 曲名・アーティスト名が取得可能な形式であることを確認 |
-| Spotify URL形式検証 | 公式WebページのURL形式が変わっていないことを確認 |
-| CORS対応確認 | oEmbedエンドポイントがCORSヘッダーを返すことを確認 |
+| 本番 /api/track・/api/album・/api/playlist | HTTP 200、JSON、X-TuneCard-Source が web-api、固定データのタイトルとアーティスト（playlist は所有者）の一致を確認 |
+| /api/image | 各経路のサムネイルを取得し、画像形式と本文を検証 |
+| 公式 oEmbed | 3種のレスポンス構造と楽曲タイトルの解析を確認 |
 
 ### 手動テスト
 
@@ -519,44 +433,20 @@ Cloudflare Pages（無料枠）を使用。
 - プレビューURL（PRごとに自動生成）
 - カスタムドメイン設定可能
 
-### Cloudflare Worker（APIプロキシ）
+### Pages Functions
 
-oEmbed APIのCORSが壊れた場合のみ使用するサーバーレスプロキシ。
-
-```typescript
-// worker/src/index.ts
-export default {
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const spotifyUrl = url.searchParams.get("url");
-    if (!spotifyUrl) return new Response("Missing url param", { status: 400 });
-
-    const oembedRes = await fetch(
-      `https://open.spotify.com/oembed?url=${encodeURIComponent(spotifyUrl)}`
-    );
-    const data = await oembedRes.text();
-
-    return new Response(data, {
-      headers: {
-        "Content-Type": "application/json",
-        "Access-Control-Allow-Origin": "*",
-      },
-    });
-  },
-};
-```
-
+静的ファイルと同時に配信し、Spotify 認証情報は Pages Secrets に保管する。
 
 ## 10. リスクと対策
 
 | リスク | 影響 | 対策 |
 |-------|------|------|
 | Spotify oEmbed APIの廃止・変更 | 楽曲情報が取得できなくなる | フォールバックチェーン + Contract Testsで早期検知 |
-| oEmbed CORS対応の撤回 | ブラウザ直接fetchが失敗 | Cloudflare Workerプロキシへ自動切り替え |
+| oEmbed CORS対応の撤回 | ブラウザ直接fetchが失敗 | 同一オリジンの API で公式 oEmbed を利用 |
 | oEmbedのtitle形式変更 | パース失敗 | graceful degradation: パース失敗時はrawTitle使用 |
 | Spotify共有リンク形式の変更 | URLパース失敗 | SpotifyURLParserを分離、テストで複数形式カバー |
 | X Web Intentの変更 | X遷移が動かなくなる | 標準的なintent URLを使用、クリップボードコピーは常に動作 |
-| Cloudflare Pages/Workers停止 | サービスダウン | 静的サイトなので別ホスティングへの移行が容易 |
+| Cloudflare Pages 停止 | サービスダウン | 静的サイトなので別ホスティングへの移行が容易 |
 
 
 ## 変更履歴

@@ -55,7 +55,7 @@ UX・プライバシー・コンテンツ親和性のバランスが最良のた
 導入時は **ADR-0002（Provider 抽象化パターン）** に倣い、特定の広告サービスに依存しない設計とする。
 
 - `TrackInfoProvider` と同様に、広告枠を抽象化した `AdSlot` コンポーネント（または広告 Provider 抽象）を用意し、AdSense・アフィリエイト等を差し替え可能にする。
-- feature flag（`VITE_ADS_ENABLED` 等）で制御し、**デフォルト無効**とする。`src/hooks/useTrackInfo.ts` の `import.meta.env.VITE_WORKER_URL` による分岐と同じ要領で、環境変数未設定時は広告を一切読み込まない。
+- feature flag（`VITE_ADS_ENABLED` 等）で制御し、**デフォルト無効**とする。Pages Functions 側の `ENABLE_EMBED_FALLBACK`（ADR-0008）と同じ要領で、環境変数未設定時は広告を一切読み込まない。
 
 ## Consequences
 

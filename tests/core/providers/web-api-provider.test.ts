@@ -20,7 +20,7 @@ const mockPlaylistUrl: SpotifyUrl = {
   spotifyId: '37i9dQZF1DXcBWIGoYBM5M',
 };
 
-const validWorkerResponse = {
+const validApiResponse = {
   title: 'Shape of You',
   artist: 'Ed Sheeran',
   thumbnailUrl: 'https://i.scdn.co/image/abc123',
@@ -38,13 +38,13 @@ const validPlaylistResponse = {
   thumbnailUrl: 'https://i.scdn.co/image/playlist123',
 };
 
-const WORKER_URL = 'https://tunecard-api.example.workers.dev';
+const API_BASE = '/api';
 
 describe('WebApiProvider', () => {
   let provider: WebApiProvider;
 
   beforeEach(() => {
-    provider = new WebApiProvider(WORKER_URL);
+    provider = new WebApiProvider(API_BASE + '///');
     vi.restoreAllMocks();
   });
 
@@ -54,7 +54,7 @@ describe('WebApiProvider', () => {
         'fetch',
         vi.fn().mockResolvedValue({
           ok: true,
-          json: () => Promise.resolve(validWorkerResponse),
+          json: () => Promise.resolve(validApiResponse),
         }),
       );
 
@@ -70,7 +70,7 @@ describe('WebApiProvider', () => {
         'fetch',
         vi.fn().mockResolvedValue({
           ok: true,
-          json: () => Promise.resolve({ ...validWorkerResponse, thumbnailUrl: null }),
+          json: () => Promise.resolve({ ...validApiResponse, thumbnailUrl: null }),
         }),
       );
 
@@ -80,37 +80,29 @@ describe('WebApiProvider', () => {
   });
 
   describe('URL construction', () => {
-    it('constructs the correct worker URL with track id', async () => {
+    it('constructs the correct api URL with track id', async () => {
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
-        json: () => Promise.resolve(validWorkerResponse),
+        json: () => Promise.resolve(validApiResponse),
       });
       vi.stubGlobal('fetch', mockFetch);
 
       await provider.fetchTrackInfo(mockSpotifyUrl);
 
       const calledUrl = mockFetch.mock.calls[0]![0] as string;
-      expect(calledUrl).toBe(
-        `${WORKER_URL}/track?id=6rqhFgbbKwnb9MLmUQDhG6`,
-      );
+      expect(calledUrl).toBe(`${API_BASE}/track?id=6rqhFgbbKwnb9MLmUQDhG6`);
     });
   });
 
   describe('HTTP errors', () => {
     it('throws on 404', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn().mockResolvedValue({ ok: false, status: 404 }),
-      );
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }));
 
       await expect(provider.fetchTrackInfo(mockSpotifyUrl)).rejects.toThrow();
     });
 
     it('throws on 502', async () => {
-      vi.stubGlobal(
-        'fetch',
-        vi.fn().mockResolvedValue({ ok: false, status: 502 }),
-      );
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 502 }));
 
       await expect(provider.fetchTrackInfo(mockSpotifyUrl)).rejects.toThrow();
     });
@@ -155,7 +147,7 @@ describe('WebApiProvider', () => {
       expect(result.thumbnailUrl).toBe('https://i.scdn.co/image/album123');
     });
 
-    it('constructs correct worker URL for album', async () => {
+    it('constructs correct api URL for album', async () => {
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
         json: () => Promise.resolve(validAlbumResponse),
@@ -165,9 +157,7 @@ describe('WebApiProvider', () => {
       await provider.fetchTrackInfo(mockAlbumUrl);
 
       const calledUrl = mockFetch.mock.calls[0]![0] as string;
-      expect(calledUrl).toBe(
-        `${WORKER_URL}/album?id=2noRn2Aes5aoNVsU6iWThc`,
-      );
+      expect(calledUrl).toBe(`${API_BASE}/album?id=2noRn2Aes5aoNVsU6iWThc`);
     });
   });
 
@@ -201,7 +191,7 @@ describe('WebApiProvider', () => {
       expect(result.artist).toBeNull();
     });
 
-    it('constructs correct worker URL for playlist', async () => {
+    it('constructs correct api URL for playlist', async () => {
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
         json: () => Promise.resolve(validPlaylistResponse),
@@ -211,9 +201,7 @@ describe('WebApiProvider', () => {
       await provider.fetchTrackInfo(mockPlaylistUrl);
 
       const calledUrl = mockFetch.mock.calls[0]![0] as string;
-      expect(calledUrl).toBe(
-        `${WORKER_URL}/playlist?id=37i9dQZF1DXcBWIGoYBM5M`,
-      );
+      expect(calledUrl).toBe(`${API_BASE}/playlist?id=37i9dQZF1DXcBWIGoYBM5M`);
     });
   });
 
@@ -239,11 +227,21 @@ describe('WebApiProvider', () => {
     });
   });
 
-  describe('provider without workerUrl', () => {
-    it('throws immediately when workerUrl is empty', async () => {
-      const emptyProvider = new WebApiProvider('');
-
-      await expect(emptyProvider.fetchTrackInfo(mockSpotifyUrl)).rejects.toThrow();
-    });
+  it('IDが不正なら送信前に止める', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(
+      provider.fetchTrackInfo({ ...mockSpotifyUrl, spotifyId: '../artists' }),
+    ).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it('既定は同一オリジンで8秒', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(validApiResponse)));
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    await new WebApiProvider().fetchTrackInfo(mockSpotifyUrl);
+    expect(timeout).toHaveBeenCalledWith(8000);
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/track?id=' + mockSpotifyUrl.spotifyId,
+      expect.anything(),
+    );
   });
 });

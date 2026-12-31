@@ -35,3 +35,7 @@ Cloudflare Workers + Spotify Web API（Client Credentials Flow）を採用する
 - Client ID + Client Secretのシークレット管理（Wrangler secrets）
 - トークン取得・期限切れ再取得のロジックが必要（1時間有効）
 - 将来的に取得データを拡充しやすい（アルバム名、ジャケ画像等）
+
+## 更新履歴
+
+配信・防御・縮退の現行仕様は [ADR-0008](0008-pages-functions-and-fallback-resilience.md) を参照。

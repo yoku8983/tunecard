@@ -7,13 +7,15 @@ Spotifyの曲をX（Twitter）にシェアするPWA。React + Vite + TypeScript�
 ## コマンド
 
 ```bash
+npm run dev:pages    # Functions込み（build 後に Pages を起動）
+npm run test:contract # 本番API 3種 + Spotify oEmbed
 npm run dev          # 開発サーバー (port 5173)
 npm run build        # プロダクションビルド → dist/
 npm run test         # Vitest 単発実行
 npm run test:watch   # Vitest ウォッチモード
 npm run test:coverage # カバレッジレポート
 npm run lint         # ESLint
-npm run typecheck    # tsc --noEmit
+npm run typecheck    # フロント + Functions
 npm run format       # Prettier
 ```
 
@@ -25,15 +27,15 @@ npm run format       # Prettier
 - Vitest 4（vitest.config.ts は vite.config.ts と分離必須）
 - ESLint 9（flat config、eslint.config.ts）
 - vite-plugin-pwa（autoUpdate、manifest inline）
-- ホスティング: Cloudflare Pages（deploy.yml）
+- ホスティング: Cloudflare Pages + Pages Functions（deploy.yml）
 
 ## アーキテクチャ
 
 @docs/ARCHITECTURE.md
 
-- **Provider抽象化パターン**: `TrackInfoProvider` interface → `FallbackTrackInfoProvider` でチェーン
+- **Provider抽象化パターン**: `TrackInfoProvider` interface → WebApiProvider（対応3種）と OEmbedProvider（その他）
 - **Graceful degradation**: `TrackInfo.artist` は `string | null`。UI・フォーマッタともにnull対応済み
-- **Contract Tests**: `tests/contract/` — 週次CIで実Spotify APIを叩き仕様変更を検知。通常テストからは除外
+- **Contract Tests**: `tests/contract/` — 週次CIで本番 /api 3種と公式 oEmbedを叩き仕様変更を検知。通常テストからは除外
 
 ## コーディング規約
 
@@ -47,13 +49,15 @@ npm run format       # Prettier
 
 ```
 src/core/          — ビジネスロジック（types, parsers, formatter）
-src/core/providers/ — TrackInfoProvider実装（oEmbed, fallback）
+src/core/providers/ — TrackInfoProvider実装（Web API, oEmbed）
 src/components/    — Reactコンポーネント
 src/hooks/         — カスタムhooks (useTrackInfo)
 src/utils/         — ユーティリティ (clipboard, canShareFiles)
 tests/core/        — ユニットテスト
 tests/contract/    — Contract Tests（CI週次、通常テストから除外）
-worker/            — Cloudflare Worker（Spotify Web APIプロキシ）
+functions/api/     — Pages Functions の4経路
+functions/_lib/    — 検証、制限、取得、キャッシュ
+tests/functions/   — Functions の単体テスト
 docs/              — PRD, ARCHITECTURE, ADR
 ```
 
@@ -65,8 +69,9 @@ docs/              — PRD, ARCHITECTURE, ADR
 
 ## 重要な注意
 
-- Spotify Web API (Worker経由) でアーティスト名取得。Worker未設定時はoEmbedにフォールバック（artist=null）
-- Worker は入力検証（Spotify ID 22文字・画像URL許可リスト）・CORS オリジン制限・IP単位レート制限（30回/60秒）あり（ADR-0007）。Pages の URL を変えたら `worker/wrangler.toml` の `ALLOWED_ORIGINS` も更新する。検証ロジックのテストは `tests/worker/`
+- WebApiProvider は /api を使用。対応3種の縮退判断は Functions に集約し、ブラウザ再試行を防ぐ。
+- ADR-0008 の Origin / Sec-Fetch-Site、IP制限、画像形式検証を維持する。公開HTML副系は既定OFF。匿名トークン利用禁止。
+- Functions は ES2023 + @cloudflare/workers-types。契約テストは vitest.contract.config.ts に分離する。
 - テスト設定は `vitest.config.ts` に書く（`vite.config.ts` の `test` プロパティはVitest 4で非対応）
 - `baseUrl` は TypeScript 6 で非推奨。パスエイリアスは vite.config.ts の `resolve.alias` で設定
 
